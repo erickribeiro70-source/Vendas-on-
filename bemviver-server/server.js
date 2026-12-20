@@ -167,19 +167,29 @@ function page(t){
 const PUBLIC_PAGES=new Map([
  ['/','index.html'],['/index.html','index.html'],['/comprar.html','comprar.html'],
  ['/divulgar.html','divulgar.html'],['/privacidade.html','privacidade.html'],
- ['/termos.html','termos.html'],['/robots.txt','robots.txt'],['/sitemap.xml','sitemap.xml']
+ ['/termos.html','termos.html'],['/ia.html','ia.html'],['/robots.txt','robots.txt'],['/sitemap.xml','sitemap.xml'],
+ ['/app.js','app.js'],['/catalog.js','catalog.js'],['/traffic.js','traffic.js'],['/checkout.js','checkout.js'],['/style.css','style.css'],
+ ...['brand.svg','dm-sans.woff2','playfair.woff2','playfair-italic.woff2','hero.webp','guia.webp','panqueca.webp','sopa.webp','creme.webp'].map(name=>['/assets/'+name,'assets/'+name])
 ]);
+const PUBLIC_TYPES={'.html':'text/html; charset=utf-8','.xml':'application/xml; charset=utf-8','.txt':'text/plain; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.woff2':'font/woff2','.webp':'image/webp'};
 async function servePublicSite(req,res,pathName){
  const filename=PUBLIC_PAGES.get(pathName);
  if(req.method!=='GET'||!filename)return false;
  try{
   const filenameOnDisk=nodePath.join(__dirname,'..','bemviver',filename);
-  const bytes=await fs.readFile(filenameOnDisk);
-  const contentType=filename.endsWith('.html')?'text/html; charset=utf-8':filename.endsWith('.xml')?'application/xml; charset=utf-8':'text/plain; charset=utf-8';
+  let bytes=await fs.readFile(filenameOnDisk);
+  const sandbox=process.env.BEMVIVER_SANDBOX_MODE==='true';
+  const extension=nodePath.extname(filename);
+  // Homologação isolada: nunca consultar a API comercial ou registrar tráfego real.
+  if(sandbox&&extension==='.html')bytes=Buffer.from(bytes.toString('utf8').replace(/connect-src https:\/\/bemviver-ia-api\.onrender\.com/g,"connect-src 'self'"));
+  if(sandbox&&filename==='app.js')bytes=Buffer.from(bytes.toString('utf8').replace('https://bemviver-ia-api.onrender.com/health','/health'));
+  if(sandbox&&filename==='traffic.js')bytes=Buffer.from(bytes.toString('utf8').replace(/export function track\(event\)\{[\s\S]*$/,'export function track(){return Promise.resolve();}\n'));
+  const contentType=PUBLIC_TYPES[extension]||'application/octet-stream';
   res.writeHead(200,{
    'Content-Type':contentType,'Content-Length':bytes.length,
    'X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin',
-   'Cache-Control':filename.endsWith('.html')?'no-cache':'public, max-age=3600'
+   'Cache-Control':sandbox?'no-store':extension==='.html'?'no-cache':'public, max-age=3600',
+   ...(sandbox?{'X-Robots-Tag':'noindex, nofollow'}:{})
   });
   res.end(bytes);return true;
  }catch(e){
@@ -206,6 +216,11 @@ http.createServer(async(req,res)=>{
  const path=u.pathname;
  if(req.headers.origin===SITE){res.setHeader('Access-Control-Allow-Origin',SITE);res.setHeader('Access-Control-Allow-Methods','GET,POST,OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type');}
  if(req.method==='OPTIONS'){res.writeHead(204);return res.end();}
+ // A página comercial nunca é usada para iniciar checkout no sandbox.
+ if(req.method==='GET'&&path==='/comprar.html'&&process.env.BEMVIVER_SANDBOX_MODE==='true'){
+  res.writeHead(302,{'Location':'/teste-compra','Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow'});
+  return res.end();
+ }
  if(req.method==='GET'&&path==='/teste-compra'){
   if(process.env.BEMVIVER_SANDBOX_MODE!=='true')return json(res,404,{error:'Não encontrado'});
   return checkoutPage(res,SANDBOX_CHECKOUT_PAGE);
